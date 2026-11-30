@@ -1,0 +1,8 @@
+build/
+.vs/
+.vscode/
+out/
+*.user
+*.suo
+*.db
+.DS_Store
