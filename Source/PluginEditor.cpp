@@ -7,10 +7,9 @@ namespace
     const juce::Colour kCardBg(0xff211c19);
     const juce::Colour kCardBorder(0xff38302a);
     const juce::Colour kButterGold(0xfff5c94c);
+    const juce::Colour kSaltedCol(0xfff4f5fc); // Crisp icy-white salt color
     const juce::Colour kWarmCream(0xfff4ead5);
     const juce::Colour kMutedCream(0xffa99c8c);
-    const juce::Colour kHeatCold(0xff7cb7db);
-    const juce::Colour kHeatHot(0xffff5a1f);
 }
 
 //==============================================================================
@@ -27,6 +26,22 @@ ButterLookAndFeel::ButterLookAndFeel()
     setColour(juce::TextButton::textColourOnId, juce::Colour(0xff1c1610));
 }
 
+juce::Colour ButterLookAndFeel::getHeatColor(float normHeat) noexcept
+{
+    // Smooth progression: Blueish-White -> Yellow -> Orange -> Red (zero purple)
+    const float t = juce::jlimit(0.0f, 1.0f, normHeat);
+    const juce::Colour cBlueWhite(0xffd2ebff);
+    const juce::Colour cYellow(0xfffbe04d);
+    const juce::Colour cOrange(0xffff8a1f);
+    const juce::Colour cRed(0xffe82214);
+
+    if (t < 0.35f)
+        return cBlueWhite.interpolatedWith(cYellow, t / 0.35f);
+    if (t < 0.68f)
+        return cYellow.interpolatedWith(cOrange, (t - 0.35f) / 0.33f);
+    return cOrange.interpolatedWith(cRed, (t - 0.68f) / 0.32f);
+}
+
 void ButterLookAndFeel::drawLinearSlider(juce::Graphics &g, int x, int y, int width, int height,
                                          float sliderPos, float, float,
                                          const juce::Slider::SliderStyle, juce::Slider &slider)
@@ -41,28 +56,27 @@ void ButterLookAndFeel::drawLinearSlider(juce::Graphics &g, int x, int y, int wi
     const float trkH = isTimeline ? 6.0f : 10.0f;
     const float rad = trkH * 0.5f;
 
+    const float normPos = static_cast<float>(slider.valueToProportionOfLength(slider.getValue()));
+    const auto solidCol = isHeat ? getHeatColor(normPos)
+                                 : (isTimeline ? kButterGold : slider.findColour(juce::Slider::trackColourId));
+
+    // Track background
     g.setColour(juce::Colour(0xff120f0d));
     g.fillRoundedRectangle(left, midY - rad, right - left, trkH, rad);
     g.setColour(juce::Colour(0xff3a312b));
     g.drawRoundedRectangle(left, midY - rad, right - left, trkH, rad, 1.0f);
 
+    // Filled track (Skillet Heat uses one solid color shifting blueish-white -> yellow -> orange -> red)
     if (pos > left)
     {
-        if (isHeat)
+        if (isHeat || isTimeline)
         {
-            juce::ColourGradient grad(kHeatCold, left, midY, kHeatHot, right, midY, false);
-            grad.addColour(0.48, kButterGold);
-            g.setGradientFill(grad);
-        }
-        else if (isTimeline)
-        {
-            g.setColour(kButterGold);
+            g.setColour(solidCol);
         }
         else
         {
-            const auto accent = slider.findColour(juce::Slider::trackColourId);
-            juce::ColourGradient grad(accent.darker(0.18f), left, midY,
-                                      accent.brighter(0.12f), pos, midY, false);
+            juce::ColourGradient grad(solidCol.darker(0.16f), left, midY,
+                                      solidCol.brighter(0.10f), pos, midY, false);
             g.setGradientFill(grad);
         }
 
@@ -80,9 +94,6 @@ void ButterLookAndFeel::drawLinearSlider(juce::Graphics &g, int x, int y, int wi
     {
         const float thumbW = 16.0f;
         const float thumbH = 22.0f;
-        const auto thumbCol = isHeat
-                                  ? kHeatCold.interpolatedWith(kHeatHot, static_cast<float>(slider.valueToProportionOfLength(slider.getValue())))
-                                  : slider.findColour(juce::Slider::trackColourId);
 
         g.setColour(juce::Colour(0x55000000));
         g.fillRoundedRectangle(pos - thumbW * 0.5f + 1.0f, midY - thumbH * 0.5f + 2.0f, thumbW, thumbH, 5.0f);
@@ -90,7 +101,7 @@ void ButterLookAndFeel::drawLinearSlider(juce::Graphics &g, int x, int y, int wi
         g.setColour(kWarmCream);
         g.fillRoundedRectangle(pos - thumbW * 0.5f, midY - thumbH * 0.5f, thumbW, thumbH, 5.0f);
 
-        g.setColour(thumbCol);
+        g.setColour(solidCol);
         g.drawRoundedRectangle(pos - thumbW * 0.5f, midY - thumbH * 0.5f, thumbW, thumbH, 5.0f, 2.0f);
 
         g.setColour(juce::Colour(0xff3c332c));
@@ -102,6 +113,8 @@ void ButterLookAndFeel::drawRotarySlider(juce::Graphics &g, int x, int y, int wi
                                          float sliderPos, float rotaryStartAngle, float rotaryEndAngle,
                                          juce::Slider &slider)
 {
+    const bool isBipolar = static_cast<bool>(slider.getProperties().getWithDefault("bipolar", true));
+
     const float radius = juce::jmax(6.0f, static_cast<float>(juce::jmin(width / 2, height / 2)) - 4.0f);
     const float cx = static_cast<float>(x) + static_cast<float>(width) * 0.5f;
     const float cy = static_cast<float>(y) + static_cast<float>(height) * 0.5f;
@@ -118,11 +131,15 @@ void ButterLookAndFeel::drawRotarySlider(juce::Graphics &g, int x, int y, int wi
     g.setColour(juce::Colour(0xff493f37));
     g.drawEllipse(cx - radius, cy - radius, radius * 2.0f, radius * 2.0f, 1.3f);
 
-    const float zeroAngle = rotaryStartAngle + static_cast<float>(slider.valueToProportionOfLength(0.0)) * (rotaryEndAngle - rotaryStartAngle);
+    float arcStart = rotaryStartAngle;
+    if (isBipolar)
+    {
+        arcStart = rotaryStartAngle + static_cast<float>(slider.valueToProportionOfLength(0.0)) * (rotaryEndAngle - rotaryStartAngle);
+    }
 
     juce::Path valArc;
     valArc.addCentredArc(cx, cy, radius + 2.5f, radius + 2.5f, 0.0f,
-                         juce::jmin(zeroAngle, angle), juce::jmax(zeroAngle, angle), true);
+                         juce::jmin(arcStart, angle), juce::jmax(arcStart, angle), true);
     g.setColour(accent);
     g.strokePath(valArc, juce::PathStrokeType(2.6f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
 
@@ -139,29 +156,30 @@ void ButterLookAndFeel::drawToggleButton(juce::Graphics &g, juce::ToggleButton &
     const auto bounds = button.getLocalBounds().toFloat().reduced(1.0f);
     const bool isOn = button.getToggleState();
 
-    g.setColour(isOn ? kButterGold.withAlpha(highlighted ? 0.96f : 0.88f)
+    // SALTED Toggle Button (brighter white #f4f5fc when active)
+    g.setColour(isOn ? (highlighted ? juce::Colours::white : kSaltedCol)
                      : juce::Colour(highlighted ? 0xff2f2823 : 0xff26201c));
     g.fillRoundedRectangle(bounds, 8.0f);
 
-    g.setColour(isOn ? kWarmCream : juce::Colour(0xff4a3f37));
+    g.setColour(isOn ? juce::Colours::white : juce::Colour(0xff4a3f37));
     g.drawRoundedRectangle(bounds, 8.0f, 1.3f);
 
     // Flaky salt crystal icon
     const float iconX = bounds.getX() + 18.0f;
     const float iconY = bounds.getCentreY();
-    g.setColour(isOn ? juce::Colour(0xff1c1610) : kMutedCream);
+    g.setColour(isOn ? juce::Colour(0xff232638) : juce::Colours::white.withAlpha(0.80f));
     g.fillRect(iconX - 4.5f, iconY - 4.5f, 4.0f, 4.0f);
     g.fillRect(iconX + 1.5f, iconY - 1.5f, 3.5f, 3.5f);
     g.fillRect(iconX - 2.0f, iconY + 1.5f, 3.0f, 3.0f);
 
-    const auto textRect = bounds.withTrimmedLeft(30.0f).withTrimmedRight(6.0f);
-    g.setColour(isOn ? juce::Colour(0xff1c1610) : kWarmCream);
+    const auto textRect = bounds.withTrimmedLeft(28.0f).withTrimmedRight(6.0f);
+    g.setColour(isOn ? juce::Colour(0xff1a1c28) : kWarmCream);
     g.setFont(juce::Font(juce::FontOptions(13.0f, juce::Font::bold)));
     g.drawText(button.getButtonText(),
                textRect.withTrimmedTop(6.0f).withHeight(17.0f),
                juce::Justification::centred);
 
-    g.setColour(isOn ? juce::Colour(0xff362a16) : kMutedCream);
+    g.setColour(isOn ? juce::Colour(0xff434861) : kMutedCream);
     g.setFont(juce::Font(juce::FontOptions(9.5f, juce::Font::bold)));
     g.drawText("SUBTLE CRUNCH",
                textRect.withTrimmedTop(24.0f).withHeight(14.0f),
@@ -182,7 +200,7 @@ ButterAudioProcessorEditor::ButterAudioProcessorEditor(ButterAudioProcessor &p)
 
     // Amount Slider (Softer EQ)
     amountSlider.setSliderStyle(juce::Slider::LinearHorizontal);
-    amountSlider.setTextBoxStyle(juce::Slider::TextBoxRight, false, 78, 24);
+    amountSlider.setTextBoxStyle(juce::Slider::TextBoxRight, false, 80, 24);
     amountSlider.setColour(juce::Slider::trackColourId, kButterGold);
     addAndMakeVisible(amountSlider);
 
@@ -192,9 +210,9 @@ ButterAudioProcessorEditor::ButterAudioProcessorEditor(ButterAudioProcessor &p)
     amountLabel.setJustificationType(juce::Justification::centredLeft);
     addAndMakeVisible(amountLabel);
 
-    // Heat Slider (Exponential Saturation & Compression)
+    // Heat Slider (Actual Skillet Temperature in °F)
     heatSlider.setSliderStyle(juce::Slider::LinearHorizontal);
-    heatSlider.setTextBoxStyle(juce::Slider::TextBoxRight, false, 78, 24);
+    heatSlider.setTextBoxStyle(juce::Slider::TextBoxRight, false, 80, 24);
     heatSlider.getProperties().set("heatSlider", true);
     addAndMakeVisible(heatSlider);
 
@@ -204,14 +222,15 @@ ButterAudioProcessorEditor::ButterAudioProcessorEditor(ButterAudioProcessor &p)
     heatLabel.setJustificationType(juce::Justification::centredLeft);
     addAndMakeVisible(heatLabel);
 
-    // Salted Toggle (Subtle Crunch)
+    // Salted Toggle (Subtle Crunch, bright white)
     saltedToggle.setMouseCursor(juce::MouseCursor::PointingHandCursor);
     saltedToggle.setTooltip("Adds a subtle, flaky upper-mid crunch");
     addAndMakeVisible(saltedToggle);
 
-    // Footer Mini I/O Knobs
-    configureMiniIOKnob(inputGainSlider, inputGainLabel, "IN", juce::Colour(0xff7cb7db));
-    configureMiniIOKnob(outputGainSlider, outputGainLabel, "OUT", kButterGold);
+    // Footer Mini I/O + Bottom-Right Volume (dB)
+    configureMiniIOKnob(inputGainSlider, inputGainLabel, "IN", juce::Colour(0xff7cb7db), true);
+    configureMiniIOKnob(outputGainSlider, outputGainLabel, "OUT", kButterGold, true);
+    configureMiniIOKnob(masterVolSlider, masterVolLabel, "VOL", juce::Colour(0xfff4ead5), false);
 
     // Wire APVTS Attachments
     auto &apvts = audioProcessor.apvts;
@@ -261,10 +280,11 @@ ButterAudioProcessorEditor::ButterAudioProcessorEditor(ButterAudioProcessor &p)
     saltedAtt = std::make_unique<ButtonAttachment>(apvts, "salted", saltedToggle);
     inputGainAtt = std::make_unique<SliderAttachment>(apvts, "inputGain", inputGainSlider);
     outputGainAtt = std::make_unique<SliderAttachment>(apvts, "outputGain", outputGainSlider);
+    masterVolAtt = std::make_unique<SliderAttachment>(apvts, "masterVol", masterVolSlider);
 
-    displayHeatNorm = apvts.getRawParameterValue("heat")->load() / 100.0f;
+    displayTempF = apvts.getRawParameterValue("heat")->load();
 
-    // Standalone Audio Player Bar
+    // Standalone Audio Player Bar (supports up to 15 minutes)
     if (audioProcessor.isStandalone())
     {
         audioProcessor.tryAutoLoadLastTestAudio();
@@ -319,7 +339,7 @@ ButterAudioProcessorEditor::ButterAudioProcessorEditor(ButterAudioProcessor &p)
         }
         else
         {
-            audioFileLabel.setText("LOAD A .WAV OR .MP3 TO TEST BUTTER STANDALONE", juce::dontSendNotification);
+            audioFileLabel.setText("LOAD A .WAV OR .MP3 (UP TO 15 MIN)", juce::dontSendNotification);
         }
 
         loadAudioButton.onClick = [this]
@@ -385,11 +405,12 @@ ButterAudioProcessorEditor::~ButterAudioProcessorEditor()
 }
 
 void ButterAudioProcessorEditor::configureMiniIOKnob(juce::Slider &slider, juce::Label &label,
-                                                     const juce::String &title, juce::Colour accent)
+                                                     const juce::String &title, juce::Colour accent, bool bipolar)
 {
     slider.setSliderStyle(juce::Slider::RotaryHorizontalVerticalDrag);
-    slider.setTextBoxStyle(juce::Slider::TextBoxRight, false, 56, 20);
+    slider.setTextBoxStyle(juce::Slider::TextBoxRight, false, 60, 20);
     slider.setColour(juce::Slider::rotarySliderFillColourId, accent);
+    slider.getProperties().set("bipolar", bipolar);
     addAndMakeVisible(slider);
 
     label.setText(title, juce::dontSendNotification);
@@ -426,7 +447,8 @@ juce::String ButterAudioProcessorEditor::formatTimeMMSS(double seconds)
 void ButterAudioProcessorEditor::timerCallback()
 {
     const float amtNorm = audioProcessor.apvts.getRawParameterValue("amount")->load() / 8.0f;
-    const float heatNorm = audioProcessor.apvts.getRawParameterValue("heat")->load() / 100.0f;
+    const float heatF = audioProcessor.apvts.getRawParameterValue("heat")->load();
+    const float heatNorm = ButterAudioProcessor::tempFToNormalized(heatF);
     const bool salted = audioProcessor.apvts.getRawParameterValue("salted")->load() > 0.5f;
 
     butterSkillet.setAmountNormalized(amtNorm);
@@ -434,9 +456,9 @@ void ButterAudioProcessorEditor::timerCallback()
     butterSkillet.setSalted(salted);
     butterSkillet.setAudioActivity(audioProcessor.getOutputRms(), audioProcessor.getGainReductionDb());
 
-    if (std::abs(heatNorm - displayHeatNorm) > 0.001f)
+    if (std::abs(heatF - displayTempF) > 0.05f)
     {
-        displayHeatNorm += (heatNorm - displayHeatNorm) * 0.30f;
+        displayTempF = heatF;
         repaint(getWidth() - 372, 8, 356, 54);
     }
 
@@ -456,21 +478,21 @@ void ButterAudioProcessorEditor::timerCallback()
 
 void ButterAudioProcessorEditor::drawHeaderTempDial(juce::Graphics &g, juce::Rectangle<float> area) const
 {
-    // Tray container
+    const float heatNorm = ButterAudioProcessor::tempFToNormalized(displayTempF);
+    const auto tempCol = ButterLookAndFeel::getHeatColor(heatNorm);
+
     g.setColour(kCardBg);
     g.fillRoundedRectangle(area, 9.0f);
     g.setColour(kCardBorder);
     g.drawRoundedRectangle(area, 9.0f, 1.1f);
 
-    // 1. Mini Analog Thermometer Dial on Left Side of Top-Right Card
+    // 1. Mini Analog Thermometer Dial
     const float dialCx = area.getX() + 28.0f;
     const float dialCy = area.getCentreY() + 3.0f;
     const float dialR = 15.0f;
     const float startA = -juce::MathConstants<float>::pi * 0.78f;
     const float endA = juce::MathConstants<float>::pi * 0.78f;
-    const float curA = startA + displayHeatNorm * (endA - startA);
-
-    const auto tempCol = kHeatCold.interpolatedWith(kHeatHot, displayHeatNorm);
+    const float curA = startA + heatNorm * (endA - startA);
 
     juce::Path bgArc;
     bgArc.addCentredArc(dialCx, dialCy, dialR, dialR, 0.0f, startA, endA, true);
@@ -482,7 +504,6 @@ void ButterAudioProcessorEditor::drawHeaderTempDial(juce::Graphics &g, juce::Rec
     g.setColour(tempCol);
     g.strokePath(valArc, juce::PathStrokeType(3.2f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
 
-    // Dial needle
     juce::Path needle;
     needle.startNewSubPath(0.0f, 2.0f);
     needle.lineTo(0.0f, -dialR + 2.5f);
@@ -493,14 +514,14 @@ void ButterAudioProcessorEditor::drawHeaderTempDial(juce::Graphics &g, juce::Rec
     g.setColour(tempCol);
     g.fillEllipse(dialCx - 2.6f, dialCy - 2.6f, 5.2f, 5.2f);
 
-    // 2. Temperature Readout & Stage
-    const int tempF = static_cast<int>(std::round(38.0f + displayHeatNorm * 182.0f));
+    // 2. Exact Skillet Temperature Readout & Stage
+    const int tempF = static_cast<int>(std::round(displayTempF));
     juce::String heatState = "CHILLED";
-    if (displayHeatNorm > 0.76f)
+    if (tempF >= 225)
         heatState = "BROWNED";
-    else if (displayHeatNorm > 0.48f)
+    else if (tempF >= 145)
         heatState = "MELTED";
-    else if (displayHeatNorm > 0.20f)
+    else if (tempF >= 78)
         heatState = "SOFT";
 
     const auto textArea = area.withTrimmedLeft(52.0f).withTrimmedRight(12.0f);
@@ -518,7 +539,7 @@ void ButterAudioProcessorEditor::drawHeaderTempDial(juce::Graphics &g, juce::Rec
     juce::Colour descCol = kButterGold;
     if (currentButterType == 0)
     {
-        butterDesc = "VEGAN  -  PLANT-BASED CLEAN SILK";
+        butterDesc = "MARGARINE  -  LIGHT & SILKY SOFT EQ";
         descCol = juce::Colour(0xff89c789);
     }
     else if (currentButterType == 2)
@@ -551,8 +572,9 @@ void ButterAudioProcessorEditor::paint(juce::Graphics &g)
     g.setFont(juce::Font(juce::FontOptions(12.5f, juce::Font::bold)));
     g.drawText("By FS Audio", 25, 40, 180, 16, juce::Justification::centredLeft);
 
-    // Top-Right Temperature Dial & Status Reader
-    drawHeaderTempDial(g, juce::Rectangle<float>(static_cast<float>(getWidth() - 364), 12.0f, 340.0f, 44.0f));
+    // Top-Right Temperature Dial & Reader
+    drawHeaderTempDial(g, juce::Rectangle<float>(static_cast<float>(getWidth() - 364),
+                                                 12.0f, 340.0f, 44.0f));
 
     // Main Control Deck Card
     g.setColour(kCardBg);
@@ -571,8 +593,8 @@ void ButterAudioProcessorEditor::paint(juce::Graphics &g)
     {
         g.setColour(kMutedCream);
         g.setFont(juce::Font(juce::FontOptions(11.0f)));
-        g.drawText("4x OVERSAMPLED SATURATION  |  EXPONENTIAL HEAT ENGINE",
-                   24, footerY + 17, 380, 20, juce::Justification::centredLeft);
+        g.drawText("4x OVERSAMPLED SATURATION  |  EXPONENTIAL HEAT",
+                   24, footerY + 17, 340, 20, juce::Justification::centredLeft);
     }
 
     // Standalone Tester Bar Background
@@ -591,14 +613,18 @@ void ButterAudioProcessorEditor::resized()
     const int fridgeW = 196;
     const int stageY = 68;
     const int stageH = 296;
-    const int skilletW = getWidth() - 48 - fridgeW - 14;
+    const int gap = 14;
+    const int skilletW = getWidth() - 48 - fridgeW - gap;
 
     butterSkillet.setBounds(24, stageY, skilletW, stageH);
-    butterFridge.setBounds(24 + skilletW + 14, stageY, fridgeW, stageH);
+    butterFridge.setBounds(24 + skilletW + gap, stageY, fridgeW, stageH);
 
-    // Main Control Deck: Amount Slider, Heat Slider, Salted Crunch Toggle
+    // Main Control Deck: Generous spacing between sliders and Salted button
     const int sliderX = 42;
-    const int sliderW = getWidth() - 224;
+    const int saltedW = 134;
+    const int saltedX = getWidth() - 42 - saltedW;
+    const int sliderGap = 40;
+    const int sliderW = saltedX - sliderX - sliderGap;
 
     amountLabel.setBounds(sliderX, 390, 260, 16);
     amountSlider.setBounds(sliderX, 408, sliderW, 28);
@@ -606,18 +632,38 @@ void ButterAudioProcessorEditor::resized()
     heatLabel.setBounds(sliderX, 446, 340, 16);
     heatSlider.setBounds(sliderX, 464, sliderW, 28);
 
-    saltedToggle.setBounds(getWidth() - 166, 414, 128, 48);
+    saltedToggle.setBounds(saltedX, 414, saltedW, 48);
 
-    // Footer I/O Bar
+    // Footer Bar: Track Label (Left) + IN / OUT / VOL (dB) on Bottom Right
     const int footerY = 514;
+    const int rightPad = 22;
+
+    const int volKnobW = 108;
+    const int volLblW = 32;
+    const int volX = getWidth() - rightPad - volKnobW;
+    const int volLblX = volX - volLblW;
+
+    const int outKnobW = 108;
+    const int outLblW = 32;
+    const int outX = volLblX - 10 - outKnobW;
+    const int outLblX = outX - outLblW;
+
+    const int inKnobW = 108;
+    const int inLblW = 24;
+    const int inX = outLblX - 10 - inKnobW;
+    const int inLblX = inX - inLblW;
+
     if (audioProcessor.isStandalone())
-        audioFileLabel.setBounds(24, footerY + 17, 420, 20);
+        audioFileLabel.setBounds(24, footerY + 17, juce::jmax(100, inLblX - 36), 20);
 
-    inputGainLabel.setBounds(getWidth() - 290, footerY + 17, 26, 20);
-    inputGainSlider.setBounds(getWidth() - 262, footerY + 8, 106, 38);
+    inputGainLabel.setBounds(inLblX, footerY + 17, inLblW, 20);
+    inputGainSlider.setBounds(inX, footerY + 8, inKnobW, 38);
 
-    outputGainLabel.setBounds(getWidth() - 148, footerY + 17, 32, 20);
-    outputGainSlider.setBounds(getWidth() - 114, footerY + 8, 102, 38);
+    outputGainLabel.setBounds(outLblX, footerY + 17, outLblW, 20);
+    outputGainSlider.setBounds(outX, footerY + 8, outKnobW, 38);
+
+    masterVolLabel.setBounds(volLblX, footerY + 17, volLblW, 20);
+    masterVolSlider.setBounds(volX, footerY + 8, volKnobW, 38);
 
     // Standalone Audio Player Bar
     if (audioProcessor.isStandalone())

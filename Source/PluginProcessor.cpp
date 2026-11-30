@@ -16,7 +16,7 @@ juce::AudioProcessorValueTreeState::ParameterLayout ButterAudioProcessor::create
 
     params.push_back(std::make_unique<juce::AudioParameterChoice>(
         juce::ParameterID{"butterType", 1}, "Butter Type",
-        juce::StringArray{"Vegan", "Standard", "Grass Fed"}, 1));
+        juce::StringArray{"Margarine", "Standard", "Grass Fed"}, 1));
 
     params.push_back(std::make_unique<juce::AudioParameterFloat>(
         juce::ParameterID{"amount", 1}, "Butter Amount",
@@ -24,9 +24,10 @@ juce::AudioProcessorValueTreeState::ParameterLayout ButterAudioProcessor::create
         juce::AudioParameterFloatAttributes().withLabel(" Tbsp")));
 
     params.push_back(std::make_unique<juce::AudioParameterFloat>(
-        juce::ParameterID{"heat", 1}, "Heat",
-        juce::NormalisableRange<float>(0.0f, 100.0f, 0.5f), 35.0f,
-        juce::AudioParameterFloatAttributes().withLabel("%")));
+        juce::ParameterID{"heat", 1}, "Skillet Heat",
+        juce::NormalisableRange<float>(kMinTempF, kMaxTempF, 1.0f), 110.0f,
+        juce::AudioParameterFloatAttributes().withLabel(juce::String::fromUTF8(" \xC2\xB0"
+                                                                               "F"))));
 
     params.push_back(std::make_unique<juce::AudioParameterBool>(
         juce::ParameterID{"salted", 1}, "Salted", false));
@@ -39,6 +40,13 @@ juce::AudioProcessorValueTreeState::ParameterLayout ButterAudioProcessor::create
     params.push_back(std::make_unique<juce::AudioParameterFloat>(
         juce::ParameterID{"outputGain", 1}, "Output Gain",
         juce::NormalisableRange<float>(-18.0f, 18.0f, 0.1f), 0.0f,
+        juce::AudioParameterFloatAttributes().withLabel(" dB")));
+
+    juce::NormalisableRange<float> volRange(-48.0f, 6.0f, 0.1f);
+    volRange.setSkewForCentre(-6.0f);
+    params.push_back(std::make_unique<juce::AudioParameterFloat>(
+        juce::ParameterID{"masterVol", 1}, "Volume",
+        volRange, 0.0f,
         juce::AudioParameterFloatAttributes().withLabel(" dB")));
 
     return {params.begin(), params.end()};
@@ -63,7 +71,7 @@ bool ButterAudioProcessor::loadTestAudioFile(const juce::File &file)
         return false;
 
     const int numChannels = juce::jlimit(1, 2, static_cast<int>(reader->numChannels));
-    const int maxSamples = static_cast<int>(reader->sampleRate * 240.0); // up to 4 minutes
+    const juce::int64 maxSamples = static_cast<juce::int64>(reader->sampleRate * 900.0); // up to 15 minutes
     const int numSamples = static_cast<int>(juce::jmin<juce::int64>(reader->lengthInSamples, maxSamples));
 
     juce::AudioBuffer<float> tempBuffer(numChannels, numSamples);
@@ -201,12 +209,14 @@ void ButterAudioProcessor::processBlock(juce::AudioBuffer<float> &buffer, juce::
 
     const int typeIdx = static_cast<int>(std::round(apvts.getRawParameterValue("butterType")->load()));
     const float amount = apvts.getRawParameterValue("amount")->load() / 8.0f;
-    const float heat = apvts.getRawParameterValue("heat")->load() / 100.0f;
+    const float heatF = apvts.getRawParameterValue("heat")->load();
+    const float heatNorm = tempFToNormalized(heatF);
     const bool salted = apvts.getRawParameterValue("salted")->load() > 0.5f;
     const float inDb = apvts.getRawParameterValue("inputGain")->load();
     const float outDb = apvts.getRawParameterValue("outputGain")->load();
+    const float masterVolDb = apvts.getRawParameterValue("masterVol")->load();
 
-    dsp.process(buffer, typeIdx, amount, heat, salted, inDb, outDb);
+    dsp.process(buffer, typeIdx, amount, heatNorm, salted, inDb, outDb, masterVolDb);
 }
 
 juce::AudioProcessorEditor *ButterAudioProcessor::createEditor()

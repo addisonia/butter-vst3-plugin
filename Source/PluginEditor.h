@@ -10,6 +10,8 @@ class ButterLookAndFeel : public juce::LookAndFeel_V4
 public:
     ButterLookAndFeel();
 
+    static juce::Colour getHeatColor(float normHeat) noexcept;
+
     void drawLinearSlider(juce::Graphics &g, int x, int y, int width, int height,
                           float sliderPos, float minSliderPos, float maxSliderPos,
                           const juce::Slider::SliderStyle style, juce::Slider &slider) override;
@@ -40,7 +42,7 @@ private:
     void timerCallback() override;
     void updateTypeSelection(int typeIdx);
     void configureMiniIOKnob(juce::Slider &slider, juce::Label &label,
-                             const juce::String &title, juce::Colour accent);
+                             const juce::String &title, juce::Colour accent, bool bipolar);
     void drawHeaderTempDial(juce::Graphics &g, juce::Rectangle<float> area) const;
     static juce::String formatTimeMMSS(double seconds);
 
@@ -56,9 +58,9 @@ private:
     juce::Label amountLabel, heatLabel;
     juce::ToggleButton saltedToggle{"SALTED"};
 
-    // Footer Mini I/O Knobs
-    juce::Slider inputGainSlider, outputGainSlider;
-    juce::Label inputGainLabel, outputGainLabel;
+    // Footer Mini I/O + Bottom-Right Volume (dB)
+    juce::Slider inputGainSlider, outputGainSlider, masterVolSlider;
+    juce::Label inputGainLabel, outputGainLabel, masterVolLabel;
 
     // Standalone Audio Player Bar (hidden inside DAW VST3)
     juce::TextButton loadAudioButton{"LOAD"};
@@ -78,9 +80,10 @@ private:
     std::unique_ptr<ButtonAttachment> saltedAtt;
     std::unique_ptr<SliderAttachment> inputGainAtt;
     std::unique_ptr<SliderAttachment> outputGainAtt;
+    std::unique_ptr<SliderAttachment> masterVolAtt;
 
     int currentButterType = 1;
-    float displayHeatNorm = 0.35f;
+    float displayTempF = 110.0f;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(ButterAudioProcessorEditor)
 };

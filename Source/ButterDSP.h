@@ -8,7 +8,7 @@
 
 enum class ButterType : int
 {
-    Vegan = 0,
+    Margarine = 0,
     Standard = 1,
     GrassFed = 2
 };
@@ -54,6 +54,7 @@ public:
         smoothedHeat.reset(sr, 0.025);
         smoothedInGain.reset(sr, 0.02);
         smoothedOutGain.reset(sr, 0.02);
+        smoothedMasterVol.reset(sr, 0.02);
 
         lastType = -1;
         lastAmount = -1.0f;
@@ -108,7 +109,8 @@ public:
                  float heatNorm,
                  bool salted,
                  float inputGainDb,
-                 float outputGainDb)
+                 float outputGainDb,
+                 float masterVolDb)
     {
         const int numCh = juce::jmin(buffer.getNumChannels(), channels);
         const int numSamples = buffer.getNumSamples();
@@ -120,7 +122,7 @@ public:
         {
             const int chunk = juce::jmin(numSamples - offset, maxBlock);
             processChunk(buffer, offset, chunk, numCh, butterTypeIndex,
-                         amountNorm, heatNorm, salted, inputGainDb, outputGainDb);
+                         amountNorm, heatNorm, salted, inputGainDb, outputGainDb, masterVolDb);
             offset += chunk;
         }
     }
@@ -157,31 +159,33 @@ private:
         lastHeatExp = heatExp;
         lastSalted = saltedInt;
 
-        // BUTTER AMOUNT -> Soft, pillowy EQ voicing per butter type
-        float lowFreq = 135.0f;
-        float lowMaxDb = 3.4f;
-        float midFreq = 3000.0f;
-        float midCutDb = -3.6f;
-        float hiFreq = 6800.0f;
-        float hiCutDb = -5.4f;
+        // BUTTER AMOUNT -> Soft, pillowy EQ voicing per butter type (30% stronger)
+        constexpr float kButterBoostScale = 1.30f;
 
-        if (typeIdx == static_cast<int>(ButterType::Vegan))
+        float lowFreq = 135.0f;
+        float lowMaxDb = 3.4f * kButterBoostScale;
+        float midFreq = 3000.0f;
+        float midCutDb = -3.6f * kButterBoostScale;
+        float hiFreq = 6800.0f;
+        float hiCutDb = -5.4f * kButterBoostScale;
+
+        if (typeIdx == static_cast<int>(ButterType::Margarine))
         {
             lowFreq = 105.0f;
-            lowMaxDb = 2.0f;
+            lowMaxDb = 2.0f * kButterBoostScale;
             midFreq = 3350.0f;
-            midCutDb = -2.4f;
+            midCutDb = -2.4f * kButterBoostScale;
             hiFreq = 8400.0f;
-            hiCutDb = -3.6f;
+            hiCutDb = -3.6f * kButterBoostScale;
         }
         else if (typeIdx == static_cast<int>(ButterType::GrassFed))
         {
             lowFreq = 175.0f;
-            lowMaxDb = 4.6f;
+            lowMaxDb = 4.6f * kButterBoostScale;
             midFreq = 2650.0f;
-            midCutDb = -4.6f;
+            midCutDb = -4.6f * kButterBoostScale;
             hiFreq = 5600.0f;
-            hiCutDb = -6.8f;
+            hiCutDb = -6.8f * kButterBoostScale;
         }
 
         const float bodyBoost = amount * lowMaxDb;
@@ -213,16 +217,19 @@ private:
     void processChunk(juce::AudioBuffer<float> &buffer,
                       int startSample, int numSamples, int numCh,
                       int typeIdx, float amountNorm, float heatNorm,
-                      bool salted, float inputGainDb, float outputGainDb)
+                      bool salted, float inputGainDb, float outputGainDb,
+                      float masterVolDb)
     {
         const float amtClamped = juce::jlimit(0.0f, 1.0f, amountNorm);
         const float heatClamped = juce::jlimit(0.0f, 1.0f, heatNorm);
         const float heatExpBlk = mapHeatExponential(heatClamped);
+        const float targetVol = (masterVolDb <= -47.9f) ? 0.0f : juce::Decibels::decibelsToGain(masterVolDb);
 
         smoothedAmount.setTargetValue(amtClamped);
         smoothedHeat.setTargetValue(heatExpBlk);
         smoothedInGain.setTargetValue(juce::Decibels::decibelsToGain(inputGainDb));
         smoothedOutGain.setTargetValue(juce::Decibels::decibelsToGain(outputGainDb));
+        smoothedMasterVol.setTargetValue(targetVol);
 
         // 1. Input Gain & Input RMS metering
         float inSumSq = 0.0f;
@@ -240,9 +247,8 @@ private:
         inputRmsAtomic.store(inRms, std::memory_order_relaxed);
 
         // 2. SKILLET HEAT -> Exponential Warm Glue Compression
-        //    Butter type shapes the compressor feel; Butter amount adds light extra cushion.
         float attMs = 15.0f, relMs = 130.0f, maxRatio = 3.6f, kneeDb = 13.0f, baseThresh = -8.0f;
-        if (typeIdx == static_cast<int>(ButterType::Vegan))
+        if (typeIdx == static_cast<int>(ButterType::Margarine))
         {
             attMs = 10.0f;
             relMs = 90.0f;
@@ -263,7 +269,7 @@ private:
         const float effRelMs = relMs * (0.78f + 0.52f * heatExpBlk);
         const float attCoeff = 1.0f - std::exp(-1.0f / (effAttMs * 0.001f * static_cast<float>(sr)));
         const float relCoeff = 1.0f - std::exp(-1.0f / (effRelMs * 0.001f * static_cast<float>(sr)));
-        const float butterSynergy = 0.85f + 0.15f * amtClamped;
+        const float butterSynergy = 0.80f + 0.26f * amtClamped;
 
         float maxGrDb = 0.0f;
 
@@ -320,7 +326,7 @@ private:
 
         gainReductionDbAtomic.store(maxGrDb, std::memory_order_relaxed);
 
-        // 3. BUTTER AMOUNT -> Softer EQ + HEAT Warmth Shelf + SALT Lift
+        // 3. BUTTER AMOUNT -> 30% Stronger Soft EQ + HEAT Warmth Shelf + SALT Lift
         updateToneFilters(typeIdx, amtClamped, heatExpBlk, salted);
 
         float *channelPtrs[2] = {nullptr, nullptr};
@@ -359,7 +365,7 @@ private:
         float asymPos = 1.18f;
         float asymNeg = 0.92f;
 
-        if (typeIdx == static_cast<int>(ButterType::Vegan))
+        if (typeIdx == static_cast<int>(ButterType::Margarine))
         {
             typeDrive = 0.78f;
             typeBias = 0.03f;
@@ -374,8 +380,7 @@ private:
             asymNeg = 0.82f;
         }
 
-        // Exponential drive & saturation depth from Skillet Heat
-        const float totalDrive = 1.0f + heatExpBlk * typeDrive * 4.2f * (0.85f + 0.15f * amtClamped);
+        const float totalDrive = 1.0f + heatExpBlk * typeDrive * 4.2f * (0.82f + 0.23f * amtClamped);
         const float bias = heatExpBlk * typeBias * 1.35f;
         const float satMix = juce::jlimit(0.0f, 1.0f, std::pow(heatExpBlk, 0.78f) * 1.08f);
         const float brownAmt = juce::jlimit(0.0f, 1.0f, (heatExpBlk - 0.42f) / 0.58f);
@@ -401,7 +406,6 @@ private:
                 const float absX = std::abs(dry);
                 env += ((absX > env) ? sagAtt : sagRel) * (absX - env);
 
-                // Warm tube/pan sag cushions peaks as heat climbs
                 const float sag = 1.0f / (1.0f + heatExpBlk * env * 0.85f);
                 const float driven = dry * totalDrive * sag;
 
@@ -413,7 +417,6 @@ private:
 
                 shaped = dc.process(shaped * driveComp);
 
-                // Caramelized brown-butter upper warmth at high exponential heat
                 if (brownAmt > 0.001f)
                 {
                     sizLp += sizzleLpCoeff * (dry - sizLp);
@@ -424,7 +427,6 @@ private:
 
                 float out = dry * (1.0f - satMix) + shaped * satMix;
 
-                // SALTED -> Subtle flaky upper-mid crystalline crunch
                 if (salted)
                 {
                     saltLp += saltLpCoeff * (out - saltLp);
@@ -442,12 +444,12 @@ private:
 
         oversampler->processSamplesDown(block);
 
-        // 5. BUTTER AMOUNT -> Gentle 1-Pole Silk Softening Filter + Output Gain
-        float minCutoffHz = 6200.0f;
-        if (typeIdx == static_cast<int>(ButterType::Vegan))
-            minCutoffHz = 8600.0f;
+        // 5. BUTTER AMOUNT -> 30% Stronger 1-Pole Silk Softening Filter + Output Gain + Master Vol (dB)
+        float minCutoffHz = 4900.0f;
+        if (typeIdx == static_cast<int>(ButterType::Margarine))
+            minCutoffHz = 7200.0f;
         else if (typeIdx == static_cast<int>(ButterType::GrassFed))
-            minCutoffHz = 4900.0f;
+            minCutoffHz = 3800.0f;
 
         const float cutoffHz = 20000.0f * std::pow(minCutoffHz / 20000.0f, amtClamped);
         const float lpAlpha = 1.0f - std::exp(-2.0f * juce::MathConstants<float>::pi * juce::jmin(cutoffHz, static_cast<float>(sr * 0.46)) / static_cast<float>(sr));
@@ -456,6 +458,8 @@ private:
         for (int s = 0; s < numSamples; ++s)
         {
             const float outGain = smoothedOutGain.getNextValue();
+            const float mVol = smoothedMasterVol.getNextValue();
+
             for (int ch = 0; ch < numCh; ++ch)
             {
                 float *ptr = buffer.getWritePointer(ch) + startSample;
@@ -472,6 +476,7 @@ private:
                 if (std::abs(x) > 0.85f)
                     x = std::tanh(x);
 
+                x *= mVol;
                 ptr[s] = x;
                 outSumSq += x * x;
             }
@@ -504,6 +509,7 @@ private:
     juce::SmoothedValue<float, juce::ValueSmoothingTypes::Linear> smoothedHeat;
     juce::SmoothedValue<float, juce::ValueSmoothingTypes::Multiplicative> smoothedInGain;
     juce::SmoothedValue<float, juce::ValueSmoothingTypes::Multiplicative> smoothedOutGain;
+    juce::SmoothedValue<float, juce::ValueSmoothingTypes::Linear> smoothedMasterVol;
 
     int lastType = -1;
     float lastAmount = -1.0f;

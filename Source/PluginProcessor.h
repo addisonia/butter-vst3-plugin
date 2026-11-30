@@ -8,6 +8,14 @@
 class ButterAudioProcessor : public juce::AudioProcessor
 {
 public:
+    static constexpr float kMinTempF = 38.0f;
+    static constexpr float kMaxTempF = 300.0f;
+
+    static float tempFToNormalized(float tempF) noexcept
+    {
+        return juce::jlimit(0.0f, 1.0f, (tempF - kMinTempF) / (kMaxTempF - kMinTempF));
+    }
+
     ButterAudioProcessor();
     ~ButterAudioProcessor() override = default;
 
@@ -20,7 +28,15 @@ public:
     juce::AudioProcessorEditor *createEditor() override;
     bool hasEditor() const override { return true; }
 
-    const juce::String getName() const override { return JucePlugin_Name; }
+    const juce::String getName() const override
+    {
+#ifdef JucePlugin_Name
+        return JucePlugin_Name;
+#else
+        return "Butter";
+#endif
+    }
+
     bool acceptsMidi() const override { return false; }
     bool producesMidi() const override { return false; }
     bool isMidiEffect() const override { return false; }
@@ -39,7 +55,7 @@ public:
     float getOutputRms() const noexcept { return dsp.getOutputRms(); }
     float getGainReductionDb() const noexcept { return dsp.getGainReductionDb(); }
 
-    // Standalone audio file tester
+    // Standalone audio file tester (supports up to 15 minutes)
     bool isStandalone() const noexcept { return wrapperType == wrapperType_Standalone; }
     bool loadTestAudioFile(const juce::File &file);
     bool tryAutoLoadLastTestAudio();
